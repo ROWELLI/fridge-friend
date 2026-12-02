@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "냉장고 친구",
+  "short_name": "냉장고 친구",
+  "description": "냉장고 식품과 기한을 기록하고 알림을 받아요.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F4F0E2",
+  "theme_color": "#A6C8E2",
+  "icons": [
+    {
+      "src": "/pwa-icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
