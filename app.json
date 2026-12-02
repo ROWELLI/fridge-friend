@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "home-manage-app",
+    "name": "냉장고 친구",
     "slug": "home-manage-app",
     "version": "1.0.0",
     "plugins": ["expo-notifications"],

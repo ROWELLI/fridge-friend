@@ -9,7 +9,7 @@ export const FOOD_ICONS = [
   { id: 'bread', emoji: '🍞', label: '빵' },
   { id: 'cheese', emoji: '🧀', label: '치즈' },
   { id: 'rice', emoji: '🍚', label: '밥' },
-  { id: 'strawberry', emoji: '🍓', label: '딸기' },
+  { id: 'frozen', emoji: '🧊', label: '냉동식품' },
   { id: 'meal', emoji: '🍱', label: '반찬' },
 ] as const;
 
@@ -93,7 +93,9 @@ export function decodeInventory(raw: string | null): FoodItem[] {
   const ids = new Set<string>();
   const items: FoodItem[] = [];
   for (const value of data.items) {
-    const iconId = isRecord(value) && value.iconId === 'broccoli' ? 'sauce' : isRecord(value) ? value.iconId : undefined;
+    const iconId = isRecord(value) && value.iconId === 'broccoli' ? 'sauce'
+      : isRecord(value) && value.iconId === 'strawberry' ? 'frozen'
+        : isRecord(value) ? value.iconId : undefined;
     if (!isRecord(value)
       || typeof value.id !== 'string' || !value.id
       || typeof value.name !== 'string'

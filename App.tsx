@@ -6,6 +6,7 @@ import {
   Alert,
   Keyboard,
   KeyboardAvoidingView,
+  Image,
   Platform,
   Pressable,
   ScrollView,
@@ -52,7 +53,7 @@ export default function App() {
 }
 
 function InventoryScreen() {
-  const [activeTab, setActiveTab] = useState<'register' | 'list'>('register');
+  const [activeTab, setActiveTab] = useState<'register' | 'list' | 'reminders'>('register');
   const [draft, setDraft] = useState<FoodDraft>(createDraft);
   const [items, setItems] = useState<FoodItem[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -241,7 +242,7 @@ function InventoryScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <View style={styles.brandIcon}><Text style={styles.brandEmoji}>🧊</Text></View>
+          <View style={styles.brandIcon}><Image source={require('./assets/android-icon-foreground.png')} style={styles.brandImage} /></View>
           <View style={styles.flex}>
             <Text style={styles.brand}>냉장고 친구</Text>
             <Text style={styles.brandCaption}>우리 집 작은 신선함 보관소</Text>
@@ -399,34 +400,39 @@ function InventoryScreen() {
           <Text style={styles.localNote}>내 기기에 차곡차곡 저장돼요</Text>
         </View>}
 
+        {activeTab === 'reminders' && <View style={styles.reminderPage}>
+          <Text style={styles.sectionTitle}>기한 알림</Text>
+          <Text style={styles.reminderIntro}>식품 기한을 놓치지 않도록 알려드릴게요.</Text>
+          <View style={styles.reminderCard}>
+            <View style={styles.reminderCopy}>
+              <Text style={styles.reminderTitle}>🔔 기한 알림</Text>
+              <Text style={styles.reminderCaption}>
+                {Platform.OS === 'web'
+                  ? remindersEnabled
+                    ? reminderMessage ?? '기한 3일 전과 당일 오전 9시에 알려드려요.'
+                    : 'iPhone Safari의 공유 메뉴에서 홈 화면에 추가한 뒤 켜 주세요. 기한 3일 전과 당일 오전 9시에 알려드려요.'
+                  : reminderMessage ?? '기한 3일 전과 당일 오전 9시에 알려드려요.'}
+              </Text>
+              {Platform.OS === 'web' && (
+                <Text style={styles.reminderCaption}>알림을 켜면 식품 이름과 기한이 알림 전송을 위해 Netlify에 저장돼요.</Text>
+              )}
+            </View>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityState={{ checked: remindersEnabled }}
+              onPress={() => void toggleExpiryReminders()}
+              style={[styles.reminderToggle, remindersEnabled && styles.reminderToggleOn]}
+            >
+              <Text style={styles.reminderToggleText}>{remindersEnabled ? '켜짐' : '켜기'}</Text>
+            </Pressable>
+          </View>
+        </View>}
+
         {activeTab === 'list' && <View style={styles.flex}>
         <View style={styles.listHeading}>
           <Text style={styles.sectionTitle}>냉장고 속 친구들</Text>
           <View style={styles.listCount}><Text style={styles.countText}>{items.length}</Text></View>
           <Text style={styles.listHint}>기한이 가까운 순</Text>
-        </View>
-        <View style={styles.reminderCard}>
-          <View style={styles.reminderCopy}>
-            <Text style={styles.reminderTitle}>🔔 기한 알림</Text>
-            <Text style={styles.reminderCaption}>
-              {Platform.OS === 'web'
-                ? remindersEnabled
-                  ? reminderMessage ?? '기한 3일 전과 당일 오전 9시에 알려드려요.'
-                  : 'iPhone Safari의 공유 메뉴에서 홈 화면에 추가한 뒤 켜 주세요. 기한 3일 전과 당일 오전 9시에 알려드려요.'
-                : reminderMessage ?? '기한 3일 전과 당일 오전 9시에 알려드려요.'}
-            </Text>
-            {Platform.OS === 'web' && (
-              <Text style={styles.reminderCaption}>알림을 켜면 식품 이름과 기한이 알림 전송을 위해 Netlify에 저장돼요.</Text>
-            )}
-          </View>
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityState={{ checked: remindersEnabled }}
-            onPress={() => void toggleExpiryReminders()}
-            style={[styles.reminderToggle, remindersEnabled && styles.reminderToggleOn]}
-          >
-            <Text style={styles.reminderToggleText}>{remindersEnabled ? '켜짐' : '켜기'}</Text>
-          </Pressable>
         </View>
         {loaded && items.length === 0 && (
           <View style={styles.emptyState}>
@@ -490,6 +496,18 @@ function InventoryScreen() {
           <Text style={styles.tabIcon}>☷</Text>
           <Text style={[styles.tabLabel, activeTab === 'list' && styles.activeTabLabel]}>목록보기{loaded ? ` (${items.length})` : ''}</Text>
         </Pressable>
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === 'reminders' }}
+          onPress={() => {
+            setActiveTab('reminders');
+            scrollRef.current?.scrollTo({ y: 0, animated: true });
+          }}
+          style={[styles.tabButton, activeTab === 'reminders' && styles.activeTabButton]}
+        >
+          <Text style={styles.tabIcon}>🔔</Text>
+          <Text style={[styles.tabLabel, activeTab === 'reminders' && styles.activeTabLabel]}>기한 알림</Text>
+        </Pressable>
       </View>
       {dateField && (
         <DatePicker
@@ -517,8 +535,8 @@ const styles = StyleSheet.create({
   activeTabLabel: { color: colors.ink },
   content: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 28, width: '100%', maxWidth: 560, alignSelf: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 22 },
-  brandIcon: { width: 46, height: 46, borderRadius: 17, backgroundColor: colors.sky, alignItems: 'center', justifyContent: 'center' },
-  brandEmoji: { fontSize: 26 },
+  brandIcon: { width: 46, height: 46, alignItems: 'center', justifyContent: 'center' },
+  brandImage: { width: 42, height: 42, resizeMode: 'contain' },
   brand: { fontSize: 20, fontWeight: '800', color: colors.ink, letterSpacing: -0.8 },
   brandCaption: { fontSize: 10, color: colors.muted, marginTop: 4 },
   countPill: { backgroundColor: colors.paper, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 9 },
@@ -596,6 +614,8 @@ const styles = StyleSheet.create({
   listCount: { backgroundColor: colors.sky, minWidth: 24, height: 24, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   listHint: { marginLeft: 'auto', color: colors.muted, fontSize: 10 },
   reminderCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.paper, borderRadius: 22, padding: 16, marginBottom: 18, borderWidth: 1, borderColor: colors.white },
+  reminderPage: { flex: 1, backgroundColor: colors.paper, borderRadius: 30, padding: 20, minHeight: 210 },
+  reminderIntro: { color: colors.muted, fontSize: 12, marginTop: 8, marginBottom: 18 },
   reminderCopy: { flex: 1, gap: 5 },
   reminderTitle: { color: colors.ink, fontSize: 13, fontWeight: '800' },
   reminderCaption: { color: colors.muted, fontSize: 10, lineHeight: 16 },
@@ -609,7 +629,7 @@ const styles = StyleSheet.create({
   itemCard: { backgroundColor: colors.paper, borderRadius: 24, padding: 16, marginBottom: 12, borderWidth: 2, borderColor: colors.paper },
   editingCard: { borderColor: colors.blue },
   itemTop: { flexDirection: 'row', alignItems: 'center', gap: 11 },
-  itemEmojiBox: { width: 48, height: 48, borderRadius: 18, backgroundColor: colors.cream, alignItems: 'center', justifyContent: 'center' },
+  itemEmojiBox: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   itemEmoji: { fontSize: 28 },
   itemName: { color: colors.ink, fontSize: 15, fontWeight: '700', lineHeight: 22 },
   itemPurchase: { color: colors.muted, fontSize: 10, marginTop: 4 },
