@@ -780,7 +780,7 @@ function InventoryScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   safeArea: { flex: 1, backgroundColor: colors.cream },
-  tabBar: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 8 : 12, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.cream },
+  tabBar: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 8 : 12, marginBottom: 8, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.cream },
   tabButton: { flex: 1, minHeight: 56, flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, borderRadius: 16, backgroundColor: colors.cream },
   activeTabButton: { backgroundColor: colors.sky },
   tabIcon: { color: colors.ink, fontSize: 17, fontWeight: '700' },
