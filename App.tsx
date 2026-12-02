@@ -420,9 +420,10 @@ function InventoryScreen() {
   }
 
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[styles.flex, styles.screen]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
         ref={scrollRef}
+        style={styles.scrollView}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -746,7 +747,11 @@ function InventoryScreen() {
           }}
           style={[styles.tabButton, activeTab === 'reminders' && styles.activeTabButton]}
         >
-          <Text style={styles.tabIcon}>🔔</Text>
+          <View style={styles.tabBellIcon} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <View style={styles.tabBellBody} />
+            <View style={styles.tabBellBase} />
+            <View style={styles.tabBellClapper} />
+          </View>
           <Text style={[styles.tabLabel, activeTab === 'reminders' && styles.activeTabLabel]}>기한 알림</Text>
         </Pressable>
         <Pressable
@@ -779,11 +784,17 @@ function InventoryScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  safeArea: { flex: 1, backgroundColor: colors.cream },
-  tabBar: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 8 : 12, marginBottom: 8, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.cream },
+  safeArea: { flex: 1, backgroundColor: colors.paper },
+  screen: { backgroundColor: colors.cream },
+  scrollView: { backgroundColor: colors.cream },
+  tabBar: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 24 : 28, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.cream },
   tabButton: { flex: 1, minHeight: 56, flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, borderRadius: 16, backgroundColor: colors.cream },
   activeTabButton: { backgroundColor: colors.sky },
   tabIcon: { color: colors.ink, fontSize: 17, fontWeight: '700' },
+  tabBellIcon: { width: 20, height: 20, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 2 },
+  tabBellBody: { width: 13, height: 12, borderWidth: 1.7, borderColor: colors.ink, borderTopLeftRadius: 7, borderTopRightRadius: 7, borderBottomLeftRadius: 3, borderBottomRightRadius: 3 },
+  tabBellBase: { position: 'absolute', bottom: 4, width: 18, height: 2, borderRadius: 1, backgroundColor: colors.ink },
+  tabBellClapper: { position: 'absolute', bottom: 1, width: 4, height: 3, borderRadius: 2, backgroundColor: colors.ink },
   tabLabel: { color: colors.muted, fontSize: 10, fontWeight: '700' },
   activeTabLabel: { color: colors.ink },
   content: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 28, width: '100%', maxWidth: 560, alignSelf: 'center' },
