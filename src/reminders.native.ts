@@ -36,6 +36,20 @@ export async function requestReminderPermission(): Promise<boolean> {
   return requested.granted;
 }
 
+export async function sendTestReminder(): Promise<void> {
+  const granted = await requestReminderPermission();
+  if (!granted) throw new Error('휴대폰 설정에서 냉장고 친구의 알림을 허용해 주세요.');
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: '냉장고 친구 테스트 알림',
+      body: '기한 알림이 정상적으로 표시돼요.',
+      sound: 'default',
+      data: { kind: 'expiry-reminder-test' },
+    },
+    trigger: null,
+  });
+}
+
 export function syncExpiryReminders(items: FoodItem[]): Promise<number> {
   const task = pendingSync.then(() => replaceScheduledReminders(items));
   pendingSync = task.catch(() => undefined);

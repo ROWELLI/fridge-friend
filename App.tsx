@@ -21,6 +21,7 @@ import {
   clearExpiryReminders,
   REMINDERS_ENABLED_KEY,
   requestReminderPermission,
+  sendTestReminder,
   syncExpiryReminders,
 } from './src/reminders';
 import { disableWebPush, enableWebPush, syncWebPush } from './src/webPush';
@@ -66,6 +67,7 @@ function InventoryScreen() {
   const [saving, setSaving] = useState(false);
   const [remindersEnabled, setRemindersEnabled] = useState(false);
   const [reminderMessage, setReminderMessage] = useState<string | null>(null);
+  const [testReminderSending, setTestReminderSending] = useState(false);
   const savingRef = useRef(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const selectedIcon = FOOD_ICONS.find((icon) => icon.id === draft.iconId)!;
@@ -162,6 +164,20 @@ function InventoryScreen() {
       const message = error instanceof Error ? error.message : '알림을 켜지 못했어요. 다시 시도해 주세요.';
       setReminderMessage(message);
       if (Platform.OS !== 'web') Alert.alert('알림을 켤 수 없어요', message);
+    }
+  }
+
+  async function sendReminderTest() {
+    if (!remindersEnabled || testReminderSending) return;
+    setTestReminderSending(true);
+    try {
+      await sendTestReminder();
+      setReminderMessage('테스트 알림을 보냈어요. 기기 알림을 확인해 주세요.');
+    } catch (error) {
+      console.error('Failed to send test reminder', error);
+      setReminderMessage(error instanceof Error ? error.message : '테스트 알림을 보내지 못했어요.');
+    } finally {
+      setTestReminderSending(false);
     }
   }
 
@@ -426,6 +442,16 @@ function InventoryScreen() {
               <Text style={styles.reminderToggleText}>{remindersEnabled ? '켜짐' : '켜기'}</Text>
             </Pressable>
           </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !remindersEnabled || testReminderSending, busy: testReminderSending }}
+            disabled={!remindersEnabled || testReminderSending}
+            onPress={() => void sendReminderTest()}
+            style={({ pressed }) => [styles.testReminderButton, (!remindersEnabled || testReminderSending) && styles.disabled, pressed && styles.pressed]}
+          >
+            <Text style={styles.testReminderText}>{testReminderSending ? '보내는 중…' : '테스트 알림 보내기'}</Text>
+          </Pressable>
+          {!remindersEnabled && <Text style={styles.testReminderHint}>알림을 켜면 테스트 버튼을 사용할 수 있어요.</Text>}
         </View>}
 
         {activeTab === 'list' && <View style={styles.flex}>
@@ -616,6 +642,9 @@ const styles = StyleSheet.create({
   reminderCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.paper, borderRadius: 22, padding: 16, marginBottom: 18, borderWidth: 1, borderColor: colors.white },
   reminderPage: { flex: 1, backgroundColor: colors.paper, borderRadius: 30, padding: 20, minHeight: 210 },
   reminderIntro: { color: colors.muted, fontSize: 12, marginTop: 8, marginBottom: 18 },
+  testReminderButton: { minHeight: 50, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', marginTop: 2 },
+  testReminderText: { color: colors.paper, fontSize: 13, fontWeight: '800' },
+  testReminderHint: { color: colors.muted, fontSize: 10, textAlign: 'center', marginTop: 10 },
   reminderCopy: { flex: 1, gap: 5 },
   reminderTitle: { color: colors.ink, fontSize: 13, fontWeight: '800' },
   reminderCaption: { color: colors.muted, fontSize: 10, lineHeight: 16 },
