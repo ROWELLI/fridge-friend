@@ -266,7 +266,7 @@ function InventoryScreen() {
           <View style={styles.countPill}><Text style={styles.countText}>{loaded ? `${items.length}개 보관 중` : '불러오는 중'}</Text></View>
         </View>
 
-        <View style={styles.hero}>
+        {activeTab !== 'list' && <View style={styles.hero}>
           <View style={styles.heroCopy}>
             <Text style={styles.eyebrow}>MY LITTLE FRIDGE</Text>
             <Text style={styles.heroTitle}>맛있는 친구들,{'\n'}차곡차곡 기록해요</Text>
@@ -284,7 +284,7 @@ function InventoryScreen() {
             <View style={styles.fridgeFeet}><View style={styles.foot} /><View style={styles.foot} /></View>
             <Text style={styles.mascotSpark}>✦</Text>
           </View>
-        </View>
+        </View>}
 
         {loadError ? (
           <View style={styles.errorBox}>
