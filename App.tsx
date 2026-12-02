@@ -9,6 +9,7 @@ import {
   Image,
   Platform,
   Pressable,
+  Share,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,6 +26,18 @@ import {
   syncExpiryReminders,
 } from './src/reminders';
 import { disableWebPush, enableWebPush, syncWebPush } from './src/webPush';
+import {
+  createSharedFridge,
+  getInviteTokenFromUrl,
+  getSharedFridge,
+  getSharedFridgeInviteUrl,
+  removeInviteTokenFromUrl,
+  revokeSharedFridge,
+  SHARED_FRIDGE_LOCAL_BACKUP_KEY,
+  SHARED_FRIDGE_OWNER_KEY,
+  SHARED_FRIDGE_TOKEN_KEY,
+  updateSharedFridge,
+} from './src/sharedFridge';
 import {
   createDraft,
   daysUntil,
@@ -54,7 +67,7 @@ export default function App() {
 }
 
 function InventoryScreen() {
-  const [activeTab, setActiveTab] = useState<'register' | 'list' | 'reminders'>('register');
+  const [activeTab, setActiveTab] = useState<'register' | 'list' | 'reminders' | 'share'>('register');
   const [draft, setDraft] = useState<FoodDraft>(createDraft);
   const [items, setItems] = useState<FoodItem[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -68,6 +81,11 @@ function InventoryScreen() {
   const [remindersEnabled, setRemindersEnabled] = useState(false);
   const [reminderMessage, setReminderMessage] = useState<string | null>(null);
   const [testReminderSending, setTestReminderSending] = useState(false);
+  const [sharedToken, setSharedToken] = useState<string | null>(null);
+  const [sharedOwner, setSharedOwner] = useState(false);
+  const [inviteLink, setInviteLink] = useState<string | null>(null);
+  const [shareMessage, setShareMessage] = useState<string | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
   const savingRef = useRef(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const selectedIcon = FOOD_ICONS.find((icon) => icon.id === draft.iconId)!;
@@ -79,24 +97,81 @@ function InventoryScreen() {
     async function load() {
       setLoadError(null);
       try {
-        const [raw, reminderSetting] = await Promise.all([
+        const [raw, reminderSetting, savedToken, savedOwner] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEY),
           AsyncStorage.getItem(REMINDERS_ENABLED_KEY),
+          AsyncStorage.getItem(SHARED_FRIDGE_TOKEN_KEY),
+          AsyncStorage.getItem(SHARED_FRIDGE_OWNER_KEY),
         ]);
-        const savedItems = decodeInventory(raw);
+        const inviteToken = getInviteTokenFromUrl();
+        const token = inviteToken ?? savedToken;
+        let savedItems = decodeInventory(raw);
+        if (token) {
+          const remote = await getSharedFridge(token);
+          savedItems = remote.items;
+          if (!await AsyncStorage.getItem(SHARED_FRIDGE_LOCAL_BACKUP_KEY)) {
+            await AsyncStorage.setItem(SHARED_FRIDGE_LOCAL_BACKUP_KEY, raw ?? encodeInventory([]));
+          }
+          await AsyncStorage.setItem(SHARED_FRIDGE_TOKEN_KEY, token);
+          const isOwner = token === savedToken && savedOwner === 'true';
+          await AsyncStorage.setItem(SHARED_FRIDGE_OWNER_KEY, String(isOwner));
+          if (inviteToken) removeInviteTokenFromUrl();
+          try {
+            setInviteLink(getSharedFridgeInviteUrl(token));
+          } catch {
+            setInviteLink(null);
+          }
+        }
         if (active) {
           setItems(savedItems);
+          setSharedToken(token);
+          setSharedOwner(token === savedToken && savedOwner === 'true');
+          if (inviteToken) {
+            setActiveTab('list');
+            if (token !== savedToken) setShareMessage('초대 링크로 공유 냉장고에 참여했어요.');
+          }
           setRemindersEnabled(reminderSetting === 'true');
           setLoaded(true);
         }
       } catch (error) {
         console.error('Failed to load refrigerator inventory', error);
-        if (active) setLoadError('저장된 재고를 불러오지 못했어요. 기존 데이터를 보호하기 위해 등록을 잠시 멈췄어요.');
+        if (active) {
+          const message = getInviteTokenFromUrl() && error instanceof Error
+            ? error.message
+            : '저장된 재고를 불러오지 못했어요. 기존 데이터를 보호하기 위해 등록을 잠시 멈췄어요.';
+          setLoadError(message);
+        }
       }
     }
     void load();
     return () => { active = false; };
   }, [loadAttempt]);
+
+  useEffect(() => {
+    if (!loaded || !sharedToken) return;
+    let active = true;
+    let syncing = false;
+    const syncSharedItems = async () => {
+      if (syncing) return;
+      syncing = true;
+      try {
+        const remote = await getSharedFridge(sharedToken);
+        if (active) {
+          setItems((current) => JSON.stringify(current) === JSON.stringify(remote.items) ? current : remote.items);
+          setShareMessage('공유 목록과 연결되어 있어요. 변경 내용은 자동으로 동기화돼요.');
+        }
+      } catch (error) {
+        if (active) setShareMessage(error instanceof Error ? error.message : '공유 목록에 연결하지 못했어요.');
+      } finally {
+        syncing = false;
+      }
+    };
+    const interval = setInterval(() => void syncSharedItems(), 5000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [loaded, sharedToken]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -181,6 +256,101 @@ function InventoryScreen() {
     }
   }
 
+  async function createShareInvite() {
+    if (shareBusy || sharedToken) return;
+    setShareBusy(true);
+    setShareMessage(null);
+    try {
+      const result = await createSharedFridge(items);
+      const localItems = await AsyncStorage.getItem(STORAGE_KEY);
+      await AsyncStorage.setItem(SHARED_FRIDGE_LOCAL_BACKUP_KEY, localItems ?? encodeInventory([]));
+      await AsyncStorage.setItem(SHARED_FRIDGE_TOKEN_KEY, result.token);
+      await AsyncStorage.setItem(SHARED_FRIDGE_OWNER_KEY, 'true');
+      setSharedToken(result.token);
+      setSharedOwner(true);
+      setInviteLink(getSharedFridgeInviteUrl(result.token));
+      setItems(result.items);
+      setShareMessage('초대 링크를 만들었어요. 링크를 받은 사람과 목록을 함께 관리할 수 있어요.');
+    } catch (error) {
+      console.error('Failed to create a shared fridge', error);
+      setShareMessage(error instanceof Error ? error.message : '초대 링크를 만들지 못했어요.');
+    } finally {
+      setShareBusy(false);
+    }
+  }
+
+  async function shareInviteLink() {
+    if (!inviteLink) return;
+    try {
+      if (Platform.OS === 'web') {
+        if (navigator.share) {
+          await navigator.share({ title: '냉장고 친구 초대', text: '우리 냉장고 목록을 같이 관리해요.', url: inviteLink });
+        } else if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(inviteLink);
+          setShareMessage('초대 링크를 복사했어요. 메신저에 붙여넣어 보내 주세요.');
+        } else {
+          setShareMessage('아래 초대 링크를 길게 눌러 복사해 보내 주세요.');
+        }
+      } else {
+        await Share.share({ message: `우리 냉장고 목록을 같이 관리해요. ${inviteLink}` });
+      }
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      console.error('Failed to share fridge invite', error);
+      setShareMessage('초대 링크를 공유하지 못했어요. 아래 링크를 직접 복사해 주세요.');
+    }
+  }
+
+  async function stopSharing() {
+    if (!sharedToken || shareBusy) return;
+    setShareBusy(true);
+    try {
+      if (sharedOwner) {
+        const previousLocal = await AsyncStorage.getItem(STORAGE_KEY);
+        await AsyncStorage.setItem(STORAGE_KEY, encodeInventory(items));
+        try {
+          await revokeSharedFridge(sharedToken);
+        } catch (error) {
+          if (previousLocal === null) await AsyncStorage.removeItem(STORAGE_KEY);
+          else await AsyncStorage.setItem(STORAGE_KEY, previousLocal);
+          throw error;
+        }
+        setShareMessage('공유를 종료하고 현재 목록을 이 기기에 저장했어요. 초대 링크는 더 이상 열리지 않아요.');
+      } else {
+        const backup = await AsyncStorage.getItem(SHARED_FRIDGE_LOCAL_BACKUP_KEY);
+        if (backup !== null) {
+          await AsyncStorage.setItem(STORAGE_KEY, backup);
+          setItems(decodeInventory(backup));
+        }
+        setShareMessage('이 기기에서 공유 목록을 나갔어요. 다른 멤버의 공유는 계속돼요.');
+      }
+      await AsyncStorage.multiRemove([SHARED_FRIDGE_TOKEN_KEY, SHARED_FRIDGE_OWNER_KEY, SHARED_FRIDGE_LOCAL_BACKUP_KEY]);
+      setSharedToken(null);
+      setSharedOwner(false);
+      setInviteLink(null);
+      setActiveTab('list');
+    } catch (error) {
+      console.error('Failed to stop sharing fridge', error);
+      setShareMessage(error instanceof Error ? error.message : '공유를 종료하지 못했어요.');
+    } finally {
+      setShareBusy(false);
+    }
+  }
+
+  function confirmStopSharing() {
+    const message = sharedOwner
+      ? '공유를 종료하면 초대 링크가 폐기되고 다른 멤버도 목록을 볼 수 없어요.'
+      : '이 기기에서 나가도 다른 멤버의 공유 목록은 계속 유지돼요.';
+    if (Platform.OS === 'web') {
+      if (window.confirm(message)) void stopSharing();
+      return;
+    }
+    Alert.alert(sharedOwner ? '공유 링크를 폐기할까요?' : '공유 목록에서 나갈까요?', message, [
+      { text: '취소', style: 'cancel' },
+      { text: sharedOwner ? '링크 폐기' : '나가기', style: 'destructive', onPress: () => void stopSharing() },
+    ]);
+  }
+
   function updateDraft<K extends keyof FoodDraft>(field: K, value: FoodDraft[K]) {
     setDraft((current) => ({ ...current, [field]: value }));
     setFormError(null);
@@ -230,7 +400,8 @@ function InventoryScreen() {
     };
     const nextItems = upsertItem(items, item);
     try {
-      await AsyncStorage.setItem(STORAGE_KEY, encodeInventory(nextItems));
+      if (sharedToken) await updateSharedFridge(sharedToken, nextItems);
+      else await AsyncStorage.setItem(STORAGE_KEY, encodeInventory(nextItems));
       setItems(nextItems);
       resetForm();
       setNotice(editingId ? '수정한 내용을 저장했어요.' : `${item.name}, 냉장고에 쏙 넣었어요!`);
@@ -416,6 +587,50 @@ function InventoryScreen() {
           <Text style={styles.localNote}>내 기기에 차곡차곡 저장돼요</Text>
         </View>}
 
+        {activeTab === 'share' && <View style={styles.reminderPage}>
+          <Text style={styles.sectionTitle}>함께 쓰기</Text>
+          {sharedToken ? (
+            <>
+              <Text style={styles.reminderIntro}>공유 냉장고에 연결되어 있어요. 변경 내용은 약 5초마다 동기화돼요.</Text>
+              {inviteLink ? <Text selectable style={styles.inviteLink}>{inviteLink}</Text> : (
+                <Text style={styles.reminderCaption}>초대 링크를 준비하지 못했어요. 웹 앱 주소 설정을 확인해 주세요.</Text>
+              )}
+              <Pressable
+                accessibilityRole="button"
+                disabled={!inviteLink || shareBusy}
+                onPress={() => void shareInviteLink()}
+                style={({ pressed }) => [styles.testReminderButton, (!inviteLink || shareBusy) && styles.disabled, pressed && styles.pressed]}
+              >
+                <Text style={styles.testReminderText}>초대 링크 보내기</Text>
+              </Pressable>
+              <Text style={styles.shareWarning}>링크를 받은 사람은 목록을 보고 수정할 수 있어요. 초대할 사람에게만 보내 주세요.</Text>
+              <Pressable
+                accessibilityRole="button"
+                disabled={shareBusy}
+                onPress={confirmStopSharing}
+                style={({ pressed }) => [styles.leaveShareButton, shareBusy && styles.disabled, pressed && styles.pressed]}
+              >
+                <Text style={styles.leaveShareText}>{shareBusy ? '처리 중…' : sharedOwner ? '공유 종료하고 링크 폐기' : '이 기기에서 나가기'}</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Text style={styles.reminderIntro}>초대 링크를 만들면 링크를 받은 사람과 지금 목록을 함께 보고 수정할 수 있어요.</Text>
+              <Text style={styles.shareWarning}>링크를 가진 사람은 누구나 목록에 접근할 수 있으니 믿을 수 있는 사람에게만 보내 주세요.</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: shareBusy, busy: shareBusy }}
+                disabled={shareBusy || !loaded}
+                onPress={() => void createShareInvite()}
+                style={({ pressed }) => [styles.testReminderButton, (shareBusy || !loaded) && styles.disabled, pressed && styles.pressed]}
+              >
+                <Text style={styles.testReminderText}>{shareBusy ? '초대 링크 만드는 중…' : '초대 링크 만들기'}</Text>
+              </Pressable>
+            </>
+          )}
+          {shareMessage && <Text style={styles.shareMessage}>{shareMessage}</Text>}
+        </View>}
+
         {activeTab === 'reminders' && <View style={styles.reminderPage}>
           <Text style={styles.sectionTitle}>기한 알림</Text>
           <Text style={styles.reminderIntro}>식품 기한을 놓치지 않도록 알려드릴게요.</Text>
@@ -534,6 +749,18 @@ function InventoryScreen() {
           <Text style={styles.tabIcon}>🔔</Text>
           <Text style={[styles.tabLabel, activeTab === 'reminders' && styles.activeTabLabel]}>기한 알림</Text>
         </Pressable>
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === 'share' }}
+          onPress={() => {
+            setActiveTab('share');
+            scrollRef.current?.scrollTo({ y: 0, animated: true });
+          }}
+          style={[styles.tabButton, activeTab === 'share' && styles.activeTabButton]}
+        >
+          <Text style={styles.tabIcon}>↗</Text>
+          <Text style={[styles.tabLabel, activeTab === 'share' && styles.activeTabLabel]}>공유하기</Text>
+        </Pressable>
       </View>
       {dateField && (
         <DatePicker
@@ -554,10 +781,10 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   safeArea: { flex: 1, backgroundColor: colors.cream },
   tabBar: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 8 : 12, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.cream },
-  tabButton: { flex: 1, minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 18, backgroundColor: colors.cream },
+  tabButton: { flex: 1, minHeight: 56, flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, borderRadius: 16, backgroundColor: colors.cream },
   activeTabButton: { backgroundColor: colors.sky },
-  tabIcon: { color: colors.ink, fontSize: 20, fontWeight: '700' },
-  tabLabel: { color: colors.muted, fontSize: 13, fontWeight: '700' },
+  tabIcon: { color: colors.ink, fontSize: 17, fontWeight: '700' },
+  tabLabel: { color: colors.muted, fontSize: 10, fontWeight: '700' },
   activeTabLabel: { color: colors.ink },
   content: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 28, width: '100%', maxWidth: 560, alignSelf: 'center' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 22 },
@@ -642,6 +869,11 @@ const styles = StyleSheet.create({
   reminderCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.paper, borderRadius: 22, padding: 16, marginBottom: 18, borderWidth: 1, borderColor: colors.white },
   reminderPage: { flex: 1, backgroundColor: colors.paper, borderRadius: 30, padding: 20, minHeight: 210 },
   reminderIntro: { color: colors.muted, fontSize: 12, marginTop: 8, marginBottom: 18 },
+  inviteLink: { color: colors.ink, fontSize: 12, lineHeight: 20, padding: 14, borderRadius: 14, backgroundColor: colors.cream, marginBottom: 12 },
+  shareWarning: { color: colors.muted, fontSize: 10, lineHeight: 16, marginVertical: 12 },
+  shareMessage: { color: colors.ink, fontSize: 11, lineHeight: 17, marginTop: 12, textAlign: 'center' },
+  leaveShareButton: { minHeight: 44, borderRadius: 14, borderWidth: 1, borderColor: colors.peach, alignItems: 'center', justifyContent: 'center', marginTop: 12 },
+  leaveShareText: { color: colors.ink, fontSize: 11, fontWeight: '700' },
   testReminderButton: { minHeight: 50, borderRadius: 16, backgroundColor: colors.ink, alignItems: 'center', justifyContent: 'center', marginTop: 2 },
   testReminderText: { color: colors.paper, fontSize: 13, fontWeight: '800' },
   testReminderHint: { color: colors.muted, fontSize: 10, textAlign: 'center', marginTop: 10 },
