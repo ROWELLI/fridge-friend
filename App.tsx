@@ -54,6 +54,9 @@ import {
 import { colors } from './src/theme';
 
 type DateField = 'purchaseDate' | 'expiryDate';
+type RecipeIngredient = { name: string; amount: string };
+type Recipe = { id: string; name: string; ingredients: RecipeIngredient[] | string; steps: string; servings: string; createdAt: string };
+const RECIPES_KEY = 'fridge-friends.recipes.v1';
 
 export default function App() {
   return (
@@ -67,7 +70,7 @@ export default function App() {
 }
 
 function InventoryScreen() {
-  const [activeTab, setActiveTab] = useState<'register' | 'list' | 'reminders' | 'share'>('register');
+  const [activeTab, setActiveTab] = useState<'register' | 'list' | 'recipes' | 'reminders' | 'share'>('register');
   const [draft, setDraft] = useState<FoodDraft>(createDraft);
   const [items, setItems] = useState<FoodItem[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -86,6 +89,17 @@ function InventoryScreen() {
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [recipeSection, setRecipeSection] = useState<'write' | 'saved'>('write');
+  const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null);
+  const [editingRecipeId, setEditingRecipeId] = useState<string | null>(null);
+  const [recipeName, setRecipeName] = useState('');
+  const [recipeIngredients, setRecipeIngredients] = useState<RecipeIngredient[]>([]);
+  const [ingredientName, setIngredientName] = useState('');
+  const [ingredientAmount, setIngredientAmount] = useState('');
+  const [recipeSteps, setRecipeSteps] = useState<string[]>(['']);
+  const [recipeServings, setRecipeServings] = useState('2');
+  const [recipeError, setRecipeError] = useState<string | null>(null);
   const savingRef = useRef(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const selectedIcon = FOOD_ICONS.find((icon) => icon.id === draft.iconId)!;
@@ -97,11 +111,12 @@ function InventoryScreen() {
     async function load() {
       setLoadError(null);
       try {
-        const [raw, reminderSetting, savedToken, savedOwner] = await Promise.all([
+        const [raw, reminderSetting, savedToken, savedOwner, savedRecipes] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEY),
           AsyncStorage.getItem(REMINDERS_ENABLED_KEY),
           AsyncStorage.getItem(SHARED_FRIDGE_TOKEN_KEY),
           AsyncStorage.getItem(SHARED_FRIDGE_OWNER_KEY),
+          AsyncStorage.getItem(RECIPES_KEY),
         ]);
         const inviteToken = getInviteTokenFromUrl();
         const token = inviteToken ?? savedToken;
@@ -124,6 +139,7 @@ function InventoryScreen() {
         }
         if (active) {
           setItems(savedItems);
+          try { setRecipes(savedRecipes ? JSON.parse(savedRecipes) as Recipe[] : []); } catch { setRecipes([]); }
           setSharedToken(token);
           setSharedOwner(token === savedToken && savedOwner === 'true');
           if (inviteToken) {
@@ -414,6 +430,75 @@ function InventoryScreen() {
     }
   }
 
+  async function deleteItem(item: FoodItem) {
+    const remove = async () => {
+      if (!loaded || savingRef.current) return;
+      const nextItems = items.filter((entry) => entry.id !== item.id);
+      savingRef.current = true;
+      setSaving(true);
+      try {
+        if (sharedToken) await updateSharedFridge(sharedToken, nextItems);
+        else await AsyncStorage.setItem(STORAGE_KEY, encodeInventory(nextItems));
+        setItems(nextItems);
+        if (editingId === item.id) resetForm();
+      } catch (error) {
+        console.error('Failed to delete refrigerator item', error);
+        Alert.alert('삭제하지 못했어요', '잠시 후 다시 시도해 주세요.');
+      } finally { savingRef.current = false; setSaving(false); }
+    };
+    const message = `${item.name}을(를) 목록에서 삭제할까요?`;
+    if (Platform.OS === 'web') { if (window.confirm(message)) await remove(); return; }
+    Alert.alert('목록에서 삭제', message, [
+      { text: '취소', style: 'cancel' },
+      { text: '삭제', style: 'destructive', onPress: () => void remove() },
+    ]);
+  }
+
+  async function saveRecipe() {
+    const name = recipeName.trim();
+    const steps = recipeSteps.map((step) => step.trim()).filter(Boolean);
+    const hasUnaddedIngredient = Boolean(ingredientName.trim()) !== Boolean(ingredientAmount.trim()) || Boolean(ingredientName.trim() && ingredientAmount.trim());
+    if (!name || recipeIngredients.length === 0 || hasUnaddedIngredient || steps.length === 0) {
+      setRecipeError('레시피 이름과 재료명·분량, 조리 순서를 모두 입력해 주세요.');
+      return;
+    }
+    const recipe: Recipe = { id: editingRecipeId ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`, name, ingredients: recipeIngredients, steps: steps.join('\n'), servings: recipeServings.trim() || '2', createdAt: editingRecipeId ? recipes.find((entry) => entry.id === editingRecipeId)?.createdAt ?? new Date().toISOString() : new Date().toISOString() };
+    const next = editingRecipeId ? recipes.map((entry) => entry.id === editingRecipeId ? recipe : entry) : [recipe, ...recipes];
+    try {
+      await AsyncStorage.setItem(RECIPES_KEY, JSON.stringify(next));
+      setRecipes(next); setRecipeName(''); setRecipeIngredients([]); setIngredientName(''); setIngredientAmount(''); setRecipeSteps(['']); setRecipeServings('2'); setRecipeError(null); setEditingRecipeId(null); setRecipeSection('saved'); setSelectedRecipeId(recipe.id);
+    } catch (error) { console.error('Failed to save recipe', error); setRecipeError('저장하지 못했어요. 다시 시도해 주세요.'); }
+  }
+
+  async function deleteRecipe(recipe: Recipe) {
+    const next = recipes.filter((entry) => entry.id !== recipe.id);
+    try { await AsyncStorage.setItem(RECIPES_KEY, JSON.stringify(next)); setRecipes(next); if (selectedRecipeId === recipe.id) setSelectedRecipeId(null); }
+    catch (error) { console.error('Failed to delete recipe', error); Alert.alert('삭제하지 못했어요', '다시 시도해 주세요.'); }
+  }
+
+  function editRecipe(recipe: Recipe) {
+    const ingredients = Array.isArray(recipe.ingredients) ? recipe.ingredients : [{ name: recipe.ingredients, amount: '기록' }];
+    setRecipeName(recipe.name);
+    setRecipeIngredients(ingredients);
+    setIngredientName('');
+    setIngredientAmount('');
+    setRecipeSteps(recipe.steps.split('\n'));
+    setRecipeServings(recipe.servings);
+    setEditingRecipeId(recipe.id);
+    setRecipeError(null);
+    setRecipeSection('write');
+  }
+
+  function addRecipeIngredient() {
+    const name = ingredientName.trim();
+    const amount = ingredientAmount.trim();
+    if (!name || !amount) { setRecipeError('재료명과 분량을 모두 입력해 주세요.'); return; }
+    setRecipeIngredients((current) => [...current, { name, amount }]);
+    setIngredientName('');
+    setIngredientAmount('');
+    setRecipeError(null);
+  }
+
   function openDate(field: DateField) {
     Keyboard.dismiss();
     setDateField(field);
@@ -632,6 +717,73 @@ function InventoryScreen() {
           {shareMessage && <Text style={styles.shareMessage}>{shareMessage}</Text>}
         </View>}
 
+        {activeTab === 'recipes' && <View style={styles.reminderPage}>
+          <Text style={styles.sectionTitle}>나만의 레시피</Text>
+          <Text style={styles.reminderIntro}>냉장고 재료로 만든 요리를 기록해 두세요.</Text>
+          <View style={styles.recipeSectionTabs}>
+            <Pressable accessibilityRole="tab" accessibilityState={{ selected: recipeSection === 'write' }} onPress={() => setRecipeSection('write')} style={[styles.recipeSectionTab, recipeSection === 'write' && styles.recipeSectionTabActive]}><Text style={[styles.recipeSectionTabText, recipeSection === 'write' && styles.recipeSectionTabTextActive]}>기록하기</Text></Pressable>
+            <Pressable accessibilityRole="tab" accessibilityState={{ selected: recipeSection === 'saved' }} onPress={() => setRecipeSection('saved')} style={[styles.recipeSectionTab, recipeSection === 'saved' && styles.recipeSectionTabActive]}><Text style={[styles.recipeSectionTabText, recipeSection === 'saved' && styles.recipeSectionTabTextActive]}>저장한 레시피 {recipes.length}</Text></Pressable>
+          </View>
+          {recipeSection === 'write' ? <>
+          <Text style={styles.label}>레시피 이름 *</Text>
+          <TextInput value={recipeName} onChangeText={setRecipeName} placeholder="예: 남은 채소 볶음" placeholderTextColor={colors.muted} maxLength={60} style={styles.input} returnKeyType="next" />
+          <View style={styles.recipeIngredientsHeading}><Text style={styles.label}>재료와 분량 *</Text><Text style={styles.helper}>예: 물 · 500ml</Text></View>
+          <View style={styles.ingredientTagList}>
+            {recipeIngredients.map((ingredient, index) => (
+              <View key={`${ingredient.name}-${index}`} style={styles.ingredientPill}>
+                <Text style={styles.ingredientPillText}>{ingredient.name} {ingredient.amount}</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel={`${ingredient.name} 삭제`} onPress={() => setRecipeIngredients((current) => current.filter((_, ingredientIndex) => ingredientIndex !== index))} style={styles.ingredientPillRemove}><Text style={styles.ingredientPillRemoveText}>×</Text></Pressable>
+              </View>
+            ))}
+          </View>
+          <View style={styles.ingredientEntryRow}>
+            <TextInput value={ingredientName} onChangeText={setIngredientName} placeholder="재료명" placeholderTextColor={colors.muted} style={[styles.input, styles.ingredientEntryInput]} returnKeyType="next" />
+            <TextInput value={ingredientAmount} onChangeText={setIngredientAmount} placeholder="분량" placeholderTextColor={colors.muted} style={[styles.input, styles.ingredientEntryInput]} returnKeyType="done" onSubmitEditing={addRecipeIngredient} />
+            <Pressable accessibilityRole="button" onPress={addRecipeIngredient} style={styles.addIngredientButton}><Text style={styles.addIngredientText}>＋</Text></Pressable>
+          </View>
+          <Text style={styles.label}>조리 순서 *</Text>
+          {recipeSteps.map((step, index) => (
+            <View key={index} style={styles.recipeStepRow}>
+              <View style={styles.recipeStepNumber}><Text style={styles.recipeStepNumberText}>{index + 1}</Text></View>
+              <TextInput value={step} onChangeText={(value) => setRecipeSteps((current) => current.map((entry, stepIndex) => stepIndex === index ? value : entry))} placeholder={index === 0 ? '재료를 손질해요' : '다음 순서를 적어 주세요'} placeholderTextColor={colors.muted} multiline style={[styles.input, styles.recipeStepInput]} />
+              {recipeSteps.length > 1 && <Pressable accessibilityRole="button" accessibilityLabel={`${index + 1}번 단계 삭제`} onPress={() => setRecipeSteps((current) => current.filter((_, stepIndex) => stepIndex !== index))} style={styles.recipeStepRemove}><Text style={styles.deleteAction}>−</Text></Pressable>}
+            </View>
+          ))}
+          <Pressable accessibilityRole="button" onPress={() => setRecipeSteps((current) => [...current, ''])} style={styles.addStepButton}><Text style={styles.smallAction}>＋ 조리 단계 추가</Text></Pressable>
+          <Text style={styles.label}>인분</Text>
+          <TextInput value={recipeServings} onChangeText={setRecipeServings} placeholder="2" placeholderTextColor={colors.muted} keyboardType="number-pad" maxLength={3} style={styles.input} />
+          {recipeError && <View style={styles.formError}><Text style={styles.messageText}>{recipeError}</Text></View>}
+          <Pressable accessibilityRole="button" onPress={() => void saveRecipe()} style={({ pressed }) => [styles.saveButton, pressed && styles.pressed]}><Text style={styles.saveText}>{editingRecipeId ? '수정 내용 저장하기' : '레시피 기록하기'}</Text></Pressable>
+          </> : <>
+          {selectedRecipeId && recipes.some((recipe) => recipe.id === selectedRecipeId) ? (() => {
+            const recipe = recipes.find((entry) => entry.id === selectedRecipeId)!;
+            return <View style={styles.recipeDetailCard}>
+              <Pressable accessibilityRole="button" onPress={() => setSelectedRecipeId(null)} style={styles.recipeBackButton}><Text style={styles.smallAction}>‹  저장한 레시피</Text></Pressable>
+              <Text style={styles.recipeDetailTitle}>{recipe.name}</Text>
+              <Text style={styles.recipeMeta}>{recipe.servings}인분 · {new Date(recipe.createdAt).toLocaleDateString()}</Text>
+              <View style={styles.recipeDetailDivider} />
+              <Text style={styles.recipeDetailSectionTitle}>재료</Text>
+              {Array.isArray(recipe.ingredients) ? <View style={styles.savedIngredientTags}>{recipe.ingredients.map((ingredient, index) => <View key={`${recipe.id}-ingredient-${index}`} style={styles.savedIngredientTag}><Text style={styles.savedIngredientText}>{ingredient.name} {ingredient.amount}</Text></View>)}</View> : <Text style={styles.recipeBody}>{recipe.ingredients}</Text>}
+              <Text style={[styles.recipeDetailSectionTitle, styles.recipeStepsHeading]}>조리 순서</Text>
+              {recipe.steps.split('\n').map((step, index) => <View key={`${recipe.id}-step-${index}`} style={styles.detailStepRow}><View style={styles.detailStepNumber}><Text style={styles.detailStepNumberText}>{index + 1}</Text></View><Text style={styles.detailStepText}>{step}</Text></View>)}
+              <Pressable accessibilityRole="button" onPress={() => editRecipe(recipe)} style={({ pressed }) => [styles.recipeEditButton, pressed && styles.pressed]}><Text style={styles.recipeEditButtonText}>레시피 수정하기</Text></Pressable>
+            </View>;
+          })() : <>
+            <View style={styles.recipeListHeading}><Text style={styles.sectionTitle}>저장한 레시피</Text><Text style={styles.helper}>{recipes.length}개</Text></View>
+            {recipes.length === 0 ? <Text style={styles.emptyCaption}>아직 기록한 레시피가 없어요.</Text> : recipes.map((recipe) => (
+              <View key={recipe.id} style={styles.recipeCard}>
+                <View style={styles.recipeCardHeading}>
+                  <Pressable accessibilityRole="button" onPress={() => setSelectedRecipeId(recipe.id)} style={styles.recipeTitlePress}><Text style={styles.recipeName}>{recipe.name}</Text><Text style={styles.recipeOpenHint}>자세히 ›</Text></Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`${recipe.name} 수정`} onPress={() => editRecipe(recipe)} style={styles.recipeListAction}><Text style={styles.smallAction}>수정</Text></Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`${recipe.name} 삭제`} onPress={() => void deleteRecipe(recipe)} style={styles.recipeListAction}><Text style={styles.deleteAction}>삭제</Text></Pressable>
+                </View>
+                <Text style={styles.recipeMeta}>{recipe.servings}인분 · {new Date(recipe.createdAt).toLocaleDateString()}</Text>
+              </View>
+            ))}
+          </>}
+          </>}
+        </View>}
+
         {activeTab === 'reminders' && <View style={styles.reminderPage}>
           <Text style={styles.sectionTitle}>기한 알림</Text>
           <Text style={styles.reminderIntro}>식품 기한을 놓치지 않도록 알려드릴게요.</Text>
@@ -699,13 +851,13 @@ function InventoryScreen() {
               </View>
               <View style={styles.itemBottom}>
                 <Text style={styles.itemExpiry}>{item.deadlineType === 'useBy' ? '소비기한' : '유통기한'} {formatDate(item.expiryDate)}</Text>
-                <Pressable
+                <View style={styles.itemActions}><Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`${item.name} 날짜 및 정보 수정`}
                   disabled={blocked}
                   onPress={() => editItem(item)}
                   style={styles.editButton}
-                ><Text style={styles.smallAction}>수정하기 ↗</Text></Pressable>
+                ><Text style={styles.smallAction}>수정하기 ↗</Text></Pressable><Pressable accessibilityRole="button" accessibilityLabel={`${item.name} 삭제`} disabled={blocked} onPress={() => void deleteItem(item)} style={styles.deleteButton}><Text style={styles.deleteAction}>삭제</Text></Pressable></View>
               </View>
             </View>
           );
@@ -714,6 +866,15 @@ function InventoryScreen() {
         </View>}
       </ScrollView>
       <View style={styles.tabBar}>
+        <Pressable
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === 'recipes' }}
+          onPress={() => { setActiveTab('recipes'); scrollRef.current?.scrollTo({ y: 0, animated: true }); }}
+          style={[styles.tabButton, activeTab === 'recipes' && styles.activeTabButton]}
+        >
+          <Text style={styles.tabIcon}>♡</Text>
+          <Text style={[styles.tabLabel, activeTab === 'recipes' && styles.activeTabLabel]}>레시피</Text>
+        </Pressable>
         <Pressable
           accessibilityRole="tab"
           accessibilityState={{ selected: activeTab === 'register' }}
@@ -787,7 +948,7 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.paper },
   screen: { backgroundColor: colors.cream },
   scrollView: { backgroundColor: colors.cream },
-  tabBar: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 24 : 28, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.cream },
+  tabBar: { flexDirection: 'row', gap: 5, paddingHorizontal: 10, paddingTop: 10, paddingBottom: Platform.OS === 'ios' ? 24 : 28, backgroundColor: colors.paper, borderTopWidth: 1, borderTopColor: colors.cream },
   tabButton: { flex: 1, minHeight: 56, flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1, borderRadius: 16, backgroundColor: colors.cream },
   activeTabButton: { backgroundColor: colors.sky },
   tabIcon: { color: colors.ink, fontSize: 17, fontWeight: '700' },
@@ -836,6 +997,54 @@ const styles = StyleSheet.create({
   label: { color: colors.ink, fontSize: 13, fontWeight: '700' },
   required: { color: colors.ink },
   input: { minHeight: 54, borderRadius: 17, backgroundColor: colors.cream, paddingHorizontal: 16, paddingVertical: 14, fontSize: 14, color: colors.ink, marginTop: 10, marginBottom: 23 },
+  recipeMultiline: { minHeight: 86, textAlignVertical: 'top' },
+  recipeListHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 28, marginBottom: 12 },
+  recipeSectionTabs: { flexDirection: 'row', backgroundColor: colors.cream, padding: 4, borderRadius: 15, gap: 4, marginBottom: 20 },
+  recipeSectionTab: { flex: 1, minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 12, paddingHorizontal: 6 },
+  recipeSectionTabActive: { backgroundColor: colors.sky },
+  recipeSectionTabText: { color: colors.muted, fontSize: 11, fontWeight: '700' },
+  recipeSectionTabTextActive: { color: colors.ink },
+  recipeCard: { backgroundColor: colors.cream, borderRadius: 20, padding: 15, marginTop: 10 },
+  recipeCardHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  recipeTitlePress: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  recipeOpenHint: { color: colors.muted, fontSize: 10 },
+  recipeListAction: { minWidth: 42, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  recipeDetailCard: { backgroundColor: colors.paper, borderRadius: 24, padding: 20, borderWidth: 1, borderColor: colors.white },
+  recipeBackButton: { minHeight: 40, alignSelf: 'flex-start', justifyContent: 'center', marginBottom: 10 },
+  recipeDetailTitle: { color: colors.ink, fontSize: 21, lineHeight: 29, fontWeight: '800', letterSpacing: -0.6 },
+  recipeDetailDivider: { height: 1, backgroundColor: colors.cream, marginVertical: 18 },
+  recipeDetailSectionTitle: { color: colors.ink, fontSize: 14, fontWeight: '800', marginBottom: 8 },
+  recipeStepsHeading: { marginTop: 14 },
+  detailStepRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 11, paddingVertical: 8 },
+  detailStepNumber: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.sky, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  detailStepNumberText: { color: colors.ink, fontSize: 11, fontWeight: '800', textAlign: 'center' },
+  detailStepText: { flex: 1, color: colors.ink, fontSize: 12, lineHeight: 20, paddingTop: 3 },
+  recipeEditButton: { minHeight: 48, backgroundColor: colors.blue, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginTop: 22 },
+  recipeEditButtonText: { color: colors.buttonInk, fontSize: 13, fontWeight: '800' },
+  recipeName: { color: colors.ink, fontSize: 15, fontWeight: '800', flex: 1 },
+  recipeMeta: { color: colors.muted, fontSize: 10, marginTop: 2, marginBottom: 10 },
+  recipeBody: { color: colors.ink, fontSize: 12, lineHeight: 19, marginTop: 6 },
+  recipeLabel: { fontWeight: '800' },
+  recipeStepRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  recipeStepNumber: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.sky, alignItems: 'center', justifyContent: 'center' },
+  recipeStepNumberText: { color: colors.ink, fontSize: 12, fontWeight: '800' },
+  recipeStepInput: { flex: 1, minHeight: 48, marginBottom: 10, textAlignVertical: 'center' },
+  recipeStepRemove: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
+  addStepButton: { minHeight: 44, alignSelf: 'flex-start', justifyContent: 'center', marginBottom: 18, paddingHorizontal: 4 },
+  savedRecipeStep: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  savedIngredientTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 8, marginBottom: 8 },
+  savedIngredientTag: { alignSelf: 'flex-start', backgroundColor: colors.peach, borderRadius: 18, paddingHorizontal: 11, paddingVertical: 6 },
+  savedIngredientText: { color: colors.ink, fontSize: 12, fontWeight: '400' },
+  recipeIngredientsHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
+  ingredientTagList: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 8, marginBottom: 10 },
+  ingredientPill: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', minHeight: 36, paddingLeft: 12, paddingRight: 5, borderRadius: 18, backgroundColor: colors.peach },
+  ingredientPillText: { color: colors.ink, fontSize: 12, fontWeight: '400' },
+  ingredientPillRemove: { minWidth: 25, minHeight: 32, alignItems: 'center', justifyContent: 'center', marginLeft: 3 },
+  ingredientPillRemoveText: { color: colors.ink, fontSize: 17, lineHeight: 20, fontWeight: '400' },
+  ingredientEntryRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 18 },
+  ingredientEntryInput: { flex: 1, minWidth: 0, marginTop: 0, marginBottom: 0, paddingHorizontal: 12, fontSize: 12, fontWeight: '400' },
+  addIngredientButton: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.sky, alignItems: 'center', justifyContent: 'center' },
+  addIngredientText: { color: colors.ink, fontSize: 20, fontWeight: '600', marginTop: -2 },
   labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12, flexWrap: 'wrap' },
   helper: { fontSize: 10, color: colors.muted },
   iconGrid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -4 },
@@ -909,6 +1118,9 @@ const styles = StyleSheet.create({
   urgentBadge: { backgroundColor: colors.peach },
   badgeText: { color: colors.ink, fontSize: 10, fontWeight: '700' },
   itemBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', borderTopWidth: 1, borderTopColor: colors.cream, marginTop: 13, paddingTop: 5 },
+  itemActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  deleteButton: { minHeight: 44, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
+  deleteAction: { color: '#A64238', fontSize: 11, fontWeight: '700' },
   itemExpiry: { color: colors.ink, fontSize: 11 },
   editButton: { minHeight: 44, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
   footer: { textAlign: 'center', color: colors.muted, fontSize: 10, marginTop: 16 },
